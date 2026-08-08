@@ -1,0 +1,10 @@
+/.idea/
+/build/
+/bin/*
+!/bin/.gitkeep
+/logs/*
+!/logs/.gitkeep
+*.user
+*.suo
+*.VC.db
+*.VC.VC.opendb
