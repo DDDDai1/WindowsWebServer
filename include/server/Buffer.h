@@ -32,8 +32,11 @@ private:
     void EnsureWritableBytes(std::size_t length);
     void MakeSpace(std::size_t length);
 
+    //整块内存
     std::vector<char> storage_;
+    //从哪里开始读
     std::size_t readerIndex_{0};
+    //下一次从哪里开始写
     std::size_t writerIndex_{0};
 };
 

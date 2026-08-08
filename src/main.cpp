@@ -26,6 +26,7 @@ using webserver::server::ServerConfig;
 }
 
 SocketHandle CreateListenSocket(const ServerConfig& config) {
+    //AF_INET → IPv4、SOCK_STREAM → 字节流 socket、IPPROTO_TCP → TCP 协议
     SocketHandle listenSocket(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
     if (!listenSocket) {
         ThrowSocketError("socket");
