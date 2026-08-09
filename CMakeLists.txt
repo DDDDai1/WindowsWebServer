@@ -31,6 +31,10 @@ add_executable(webserver
     src/main.cpp
     src/platform/WinSockRuntime.cpp
     src/server/Buffer.cpp
+        include/platform/EpollHandle.h
+        src/platform/EpollHandle.cpp
+        include/platform/SocketOperations.h
+        src/platform/SocketOperations.cpp
 )
 
 target_include_directories(webserver

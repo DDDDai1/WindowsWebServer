@@ -1,7 +1,10 @@
 #include "platform/SocketHandle.h"
 #include "platform/WinSockRuntime.h"
+#include "platform/EpollHandle.h"
 #include "server/Buffer.h"
 #include "server/ServerConfig.h"
+
+
 
 #include <ws2tcpip.h>
 
@@ -134,6 +137,16 @@ int main() {
     try {
         // 必须先初始化 Winsock，且最后销毁，使所有 SocketHandle 的生命周期被覆盖。
         webserver::platform::WinSockRuntime winSockRuntime;
+        {
+            // Phase 2.1 冒烟测试：
+            // 构造时执行 epoll_create1()，离开作用域时执行 epoll_close()。
+            webserver::platform::EpollHandle epollHandle;
+
+            std::cout << "[INFO] wepoll epoll handle smoke test passed\n";
+        }
+
+
+        // EventLoop 将长期持有 EpollHandle，届时删除上面的临时冒烟测试。
         const ServerConfig config{};
         SocketHandle listenSocket = CreateListenSocket(config);
 
