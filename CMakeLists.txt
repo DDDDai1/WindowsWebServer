@@ -35,6 +35,10 @@ add_executable(webserver
         src/platform/EpollHandle.cpp
         include/platform/SocketOperations.h
         src/platform/SocketOperations.cpp
+        include/server/EventLoop.h
+        include/server/Channel.h
+        src/server/Channel.cpp
+        src/server/EventLoop.cpp
 )
 
 target_include_directories(webserver
