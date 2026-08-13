@@ -28,17 +28,27 @@ target_compile_definitions(wepoll
 )
 
 add_executable(webserver
-    src/main.cpp
-    src/platform/WinSockRuntime.cpp
-    src/server/Buffer.cpp
+        src/main.cpp
+
         include/platform/EpollHandle.h
-        src/platform/EpollHandle.cpp
+        include/platform/SocketHandle.h
         include/platform/SocketOperations.h
+        include/platform/WinSockRuntime.h
+        src/platform/EpollHandle.cpp
         src/platform/SocketOperations.cpp
-        include/server/EventLoop.h
+        src/platform/WinSockRuntime.cpp
+
+        include/server/Acceptor.h
+        include/server/Buffer.h
         include/server/Channel.h
+        include/server/EventLoop.h
+        include/server/ServerConfig.h
+        include/server/TcpConnection.h
+        src/server/Acceptor.cpp
+        src/server/Buffer.cpp
         src/server/Channel.cpp
         src/server/EventLoop.cpp
+        src/server/TcpConnection.cpp
 )
 
 target_include_directories(webserver

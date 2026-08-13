@@ -1,181 +1,256 @@
 #include "platform/SocketHandle.h"
 #include "platform/WinSockRuntime.h"
-#include "server/EventLoop.h"
+#include "server/Acceptor.h"
 #include "server/Buffer.h"
+#include "server/EventLoop.h"
 #include "server/ServerConfig.h"
+#include "server/TcpConnection.h"
 
 #include <ws2tcpip.h>
 
-#include <array>
-#include <climits>
+#include <exception>
 #include <iostream>
+#include <memory>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
 
 namespace {
 
 using webserver::platform::SocketHandle;
 using webserver::server::Buffer;
-using webserver::server::ServerConfig;
+using webserver::server::TcpConnection;
+using webserver::server::TcpConnectionPtr;
 
-[[noreturn]] void ThrowSocketError(const std::string_view operation) {
-    std::ostringstream message;
-    message << operation << " failed, WSA error=" << ::WSAGetLastError();
-    throw std::runtime_error(message.str());
-}
+using ConnectionMap =
+    std::unordered_map<SOCKET, TcpConnectionPtr>;
 
-SocketHandle CreateListenSocket(const ServerConfig& config) {
-    //AF_INET → IPv4、SOCK_STREAM → 字节流 socket、IPPROTO_TCP → TCP 协议
-    SocketHandle listenSocket(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
-    if (!listenSocket) {
-        ThrowSocketError("socket");
-    }
-
-    const BOOL reuseAddress = TRUE;
-    if (::setsockopt(listenSocket.Get(), SOL_SOCKET, SO_REUSEADDR,
-                     reinterpret_cast<const char*>(&reuseAddress),
-                     static_cast<int>(sizeof(reuseAddress))) == SOCKET_ERROR) {
-        ThrowSocketError("setsockopt(SO_REUSEADDR)");
-    }
-
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_port = ::htons(config.port);
-
-    if (::InetPtonA(AF_INET, config.listenAddress.c_str(), &address.sin_addr) != 1) {
-        throw std::runtime_error("Invalid listen address: " + config.listenAddress);
-    }
-
-    if (::bind(listenSocket.Get(), reinterpret_cast<const sockaddr*>(&address),
-               static_cast<int>(sizeof(address))) == SOCKET_ERROR) {
-        ThrowSocketError("bind");
-    }
-
-    if (::listen(listenSocket.Get(), config.listenBacklog) == SOCKET_ERROR) {
-        ThrowSocketError("listen");
-    }
-
-    return listenSocket;
-}
-
-bool SendAll(const SOCKET socket, const std::string_view payload) {
-    std::size_t sentBytes = 0;
-    while (sentBytes < payload.size()) {
-        const auto remaining = payload.size() - sentBytes;
-        const int chunkSize = remaining > static_cast<std::size_t>(INT_MAX)
-                                  ? INT_MAX
-                                  : static_cast<int>(remaining);
-        const int result = ::send(socket, payload.data() + sentBytes, chunkSize, 0);
-        if (result == SOCKET_ERROR || result == 0) {
-            return false;
-        }
-        sentBytes += static_cast<std::size_t>(result);
-    }
-    return true;
-}
-
-std::string BuildResponse(const std::string_view status,
-                          const std::string_view body) {
+std::string BuildResponse(
+    const std::string_view status,
+    const std::string_view body) {
     std::ostringstream response;
-    response << "HTTP/1.1 " << status << "\r\n"
-             << "Content-Type: text/html; charset=utf-8\r\n"
-             << "Content-Length: " << body.size() << "\r\n"
-             << "Connection: close\r\n"
-             << "Server: WindowsWebServer-Phase1\r\n"
-             << "\r\n"
-             << body;
+
+    response
+        << "HTTP/1.1 "
+        << status
+        << "\r\n"
+        << "Content-Type: text/html; charset=utf-8\r\n"
+        << "Content-Length: "
+        << body.size()
+        << "\r\n"
+        << "Connection: close\r\n"
+        << "Server: WindowsWebServer-Phase2.4\r\n"
+        << "\r\n"
+        << body;
+
     return response.str();
 }
 
-void HandleClient(const SOCKET socket, const ServerConfig& config) {
-    Buffer request(config.initialBufferSize);
-    std::array<char, 4096> receiveBuffer{};
+void PrintAcceptedClient(
+    const SOCKET socket,
+    const sockaddr_in& clientAddress) {
+    char addressText[INET_ADDRSTRLEN]{};
 
-    while (request.FindHeaderEnd() == nullptr) {
-        const int received = ::recv(socket, receiveBuffer.data(),
-                                    static_cast<int>(receiveBuffer.size()), 0);
-        if (received == 0) {
-            return;
-        }
-        if (received == SOCKET_ERROR) {
-            std::cerr << "[ERROR] recv failed, WSA error=" << ::WSAGetLastError() << '\n';
-            return;
-        }
+    const char* convertedAddress =
+        ::InetNtopA(
+            AF_INET,
+            &clientAddress.sin_addr,
+            addressText,
+            sizeof(addressText));
 
-        request.Append(receiveBuffer.data(), static_cast<std::size_t>(received));
-        if (request.ReadableBytes() > config.maximumRequestBytes) {
-            constexpr std::string_view body =
-                "<!doctype html><html><body><h1>413 Payload Too Large</h1></body></html>";
-            SendAll(socket, BuildResponse("413 Payload Too Large", body));
-            return;
-        }
-    }
-
-    // 阶段 1 只验证基础通信。完整 HTTP 状态机将在阶段 3 实现。
-    constexpr std::string_view body = R"html(<!doctype html>
-<html lang="zh-CN">
-<head><meta charset="utf-8"><title>Windows Web Server</title></head>
-<body>
-  <h1>Hello from Windows Web Server</h1>
-  <p>阶段 1：Winsock、RAII、Buffer 与基础 HTTP 通信已运行。</p>
-</body>
-</html>
-)html";
-
-    if (!SendAll(socket, BuildResponse("200 OK", body))) {
-        std::cerr << "[ERROR] send failed, WSA error=" << ::WSAGetLastError() << '\n';
-    }
+    std::cout
+        << "[INFO] Accepted client "
+        << (convertedAddress != nullptr
+                ? convertedAddress
+                : "<unknown>")
+        << ':'
+        << ::ntohs(clientAddress.sin_port)
+        << ", socket="
+        << socket
+        << '\n';
 }
 
 }  // namespace
 
 int main() {
     try {
-        // 必须先初始化 Winsock，且最后销毁，使所有 SocketHandle 的生命周期被覆盖。
+        // Winsock必须比所有Socket资源更早构造、更晚析构。
         webserver::platform::WinSockRuntime winSockRuntime;
-        {
-            // Phase 2.2 冒烟测试：
-            // EventLoop 构造时创建 EpollHandle，析构时验证没有残留 Channel。
-            webserver::server::EventLoop eventLoop;
 
-            std::cout
-                << "[INFO] EventLoop construction smoke test passed\n";
-        }
+        const webserver::server::ServerConfig config{};
 
+        // EventLoop必须比Acceptor和TcpConnection活得更久。
+        webserver::server::EventLoop eventLoop;
 
-        // EventLoop 将长期持有 EpollHandle，届时删除上面的临时冒烟测试。
-        const ServerConfig config{};
-        SocketHandle listenSocket = CreateListenSocket(config);
+        // 暂时由main保存所有活动连接。
+        // 后续实现TcpServer后，连接表将迁移到TcpServer中。
+        ConnectionMap connections;
 
-        std::cout << "[INFO] Windows Web Server Phase 1\n"
-                  << "[INFO] Listening on http://" << config.listenAddress << ':'
-                  << config.port << "/\n"
-                  << "[INFO] Press Ctrl+C to stop\n";
+        webserver::server::Acceptor acceptor(
+            eventLoop,
+            config);
 
-        for (;;) {
-            sockaddr_in clientAddress{};
-            int addressLength = static_cast<int>(sizeof(clientAddress));
-            SocketHandle clientSocket(::accept(
-                listenSocket.Get(), reinterpret_cast<sockaddr*>(&clientAddress), &addressLength));
+        acceptor.SetNewConnectionCallback(
+            [&](SocketHandle clientSocket,
+                const sockaddr_in& clientAddress) {
+                const SOCKET socket =
+                    clientSocket.Get();
 
-            if (!clientSocket) {
-                std::cerr << "[ERROR] accept failed, WSA error=" << ::WSAGetLastError() << '\n';
-                continue;
-            }
+                PrintAcceptedClient(
+                    socket,
+                    clientAddress);
 
-            char addressText[INET_ADDRSTRLEN]{};
-            ::InetNtopA(AF_INET, &clientAddress.sin_addr, addressText,
-                        static_cast<DWORD>(sizeof(addressText)));
-            std::cout << "[INFO] Accepted " << addressText << ':'
-                      << ::ntohs(clientAddress.sin_port) << '\n';
+                auto connection =
+                    std::make_shared<TcpConnection>(
+                        eventLoop,
+                        std::move(clientSocket),
+                        clientAddress,
+                        config.initialBufferSize);
 
-            HandleClient(clientSocket.Get(), config);
-            // clientSocket 离开作用域后自动 closesocket。
-        }
+                connection->SetMessageCallback(
+                    [maximumRequestBytes =
+                         config.maximumRequestBytes](
+                        const TcpConnectionPtr& currentConnection,
+                        Buffer& inputBuffer) {
+                        if (inputBuffer.ReadableBytes() >
+                            maximumRequestBytes) {
+                            constexpr std::string_view body =
+                                "<!doctype html>"
+                                "<html lang=\"zh-CN\">"
+                                "<body>"
+                                "<h1>413 Payload Too Large</h1>"
+                                "</body>"
+                                "</html>";
+
+                            // 当前阶段不保留超限请求。
+                            inputBuffer.RetrieveAll();
+
+                            currentConnection->Send(
+                                BuildResponse(
+                                    "413 Payload Too Large",
+                                    body));
+
+                            currentConnection->Shutdown();
+                            return;
+                        }
+
+                        // TCP是字节流，一次recv不保证得到完整请求头。
+                        // 请求头尚不完整时保留Buffer，等待后续数据。
+                        if (inputBuffer.FindHeaderEnd() ==
+                            nullptr) {
+                            return;
+                        }
+
+                        constexpr std::string_view body =
+                            "<!doctype html>"
+                            "<html lang=\"zh-CN\">"
+                            "<head>"
+                            "<meta charset=\"utf-8\">"
+                            "<title>Windows Web Server</title>"
+                            "</head>"
+                            "<body>"
+                            "<h1>Hello from Reactor</h1>"
+                            "<p>Phase 2.4: TcpConnection "
+                            "non-blocking I/O works.</p>"
+                            "</body>"
+                            "</html>";
+
+                        // Phase 2.4只处理一份请求，
+                        // 暂不解析方法、路径和HTTP长连接。
+                        inputBuffer.RetrieveAll();
+
+                        currentConnection->Send(
+                            BuildResponse("200 OK", body));
+
+                        // 响应发送完成后关闭本地写方向。
+                        currentConnection->Shutdown();
+                    });
+
+                connection->SetCloseCallback(
+                    [&eventLoop, &connections](
+                        const TcpConnectionPtr&
+                            closedConnection) {
+                        const SOCKET closedSocket =
+                            closedConnection->GetSocket();
+
+                        // 排队任务不应该强制延长连接生命周期。
+                        const std::weak_ptr<TcpConnection>
+                            weakConnection =
+                                closedConnection;
+
+                        // 当前仍处于Channel事件调用栈中，
+                        // 把连接表删除延迟到本轮事件结束后。
+                        eventLoop.QueueInLoop(
+                            [&connections,
+                             closedSocket,
+                             weakConnection] {
+                                const auto connection =
+                                    weakConnection.lock();
+
+                                const auto iterator =
+                                    connections.find(
+                                        closedSocket);
+
+                                // 同时比较Socket和对象身份，
+                                // 防止错误删除其他连接。
+                                if (connection &&
+                                    iterator !=
+                                        connections.end() &&
+                                    iterator->second ==
+                                        connection) {
+                                    connections.erase(
+                                        iterator);
+
+                                    std::cout
+                                        << "[INFO] Closed socket="
+                                        << closedSocket
+                                        << '\n';
+                                }
+                            });
+                    });
+
+                const auto [iterator, inserted] =
+                    connections.emplace(
+                        socket,
+                        connection);
+
+                if (!inserted) {
+                    throw std::logic_error(
+                        "Duplicate client socket in connection map");
+                }
+
+                try {
+                    // 必须在shared_ptr已经进入连接表后，
+                    // 才能安装weak_ptr回调并订阅EPOLLIN。
+                    connection->ConnectEstablished();
+                } catch (...) {
+                    connections.erase(iterator);
+                    throw;
+                }
+            });
+
+        acceptor.Listen();
+
+        std::cout
+            << "[INFO] Windows Web Server Phase 2.4\n"
+            << "[INFO] Listening on http://"
+            << config.listenAddress
+            << ':'
+            << config.port
+            << "/\n"
+            << "[INFO] Waiting for HTTP requests\n";
+
+        eventLoop.Loop();
     } catch (const std::exception& error) {
-        std::cerr << "[FATAL] " << error.what() << '\n';
+        std::cerr
+            << "[FATAL] "
+            << error.what()
+            << '\n';
+
         return 1;
     }
+
+    return 0;
 }
