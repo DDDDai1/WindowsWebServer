@@ -20,6 +20,16 @@ struct ServerConfig final {
     std::size_t initialBufferSize{4096};
     //单个请求最大字节数
     std::size_t maximumRequestBytes{64U * 1024U};
+
+    // 静态资源根目录。
+    // 相对路径按照服务器运行时工作目录解释。
+    std::string resourceDirectory{"resources"};
+
+    // 当前阶段会将整个静态文件读入内存，
+    // 因此限制单个文件大小，防止异常内存占用。
+    std::size_t maximumStaticFileBytes{
+        16U * 1024U * 1024U
+    };
 };
 
 }  // namespace webserver::server

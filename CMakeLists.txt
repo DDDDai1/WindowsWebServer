@@ -49,6 +49,18 @@ add_executable(webserver
         src/server/Channel.cpp
         src/server/EventLoop.cpp
         src/server/TcpConnection.cpp
+
+        include/http/HttpRequest.h
+        include/http/HttpRequestParser.h
+        include/http/HttpResponse.h
+        include/http/StaticFileService.h
+        include/http/HttpSession.h
+        src/http/HttpRequest.cpp
+        src/http/HttpRequestParser.cpp
+        src/http/HttpResponse.cpp
+        src/http/StaticFileService.cpp
+        src/http/HttpSession.cpp
+
 )
 
 target_include_directories(webserver
@@ -70,6 +82,109 @@ target_link_libraries(webserver
 
 if(MSVC)
     target_compile_options(webserver PRIVATE /W4 /permissive- /utf-8 /EHsc)
+endif()
+
+include(CTest)
+
+if(BUILD_TESTING)
+    # ─── HTTP解析器独立测试程序 ───
+    add_executable(http_request_parser_tests
+            tests/HttpRequestParserTests.cpp
+
+            include/http/HttpRequest.h
+            include/http/HttpRequestParser.h
+            include/server/Buffer.h
+
+            src/http/HttpRequest.cpp
+            src/http/HttpRequestParser.cpp
+            src/server/Buffer.cpp
+    )
+
+    target_include_directories(http_request_parser_tests
+            PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    )
+
+    if(MSVC)
+        target_compile_options(
+                http_request_parser_tests
+                PRIVATE
+                /W4
+                /permissive-
+                /utf-8
+                /EHsc
+        )
+    endif()
+
+    add_test(
+            NAME http_request_parser_tests
+            COMMAND http_request_parser_tests
+    )
+
+    # ─── HttpResponse独立测试 ───
+
+    add_executable(http_response_tests
+            tests/HttpResponseTests.cpp
+            include/http/HttpResponse.h
+            src/http/HttpResponse.cpp
+    )
+
+    target_include_directories(http_response_tests
+            PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    )
+
+    if(MSVC)
+        target_compile_options(
+                http_response_tests
+                PRIVATE
+                /W4
+                /permissive-
+                /utf-8
+                /EHsc
+        )
+    endif()
+
+    add_test(
+            NAME http_response_tests
+            COMMAND http_response_tests
+    )
+
+    # ─── StaticFileService独立测试 ───
+
+    add_executable(static_file_service_tests
+            tests/StaticFileServiceTests.cpp
+
+            include/http/HttpRequest.h
+            include/http/HttpResponse.h
+            include/http/StaticFileService.h
+
+            src/http/HttpRequest.cpp
+            src/http/HttpResponse.cpp
+            src/http/StaticFileService.cpp
+    )
+
+    target_include_directories(static_file_service_tests
+            PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    )
+
+    if(MSVC)
+        target_compile_options(
+                static_file_service_tests
+                PRIVATE
+                /W4
+                /permissive-
+                /utf-8
+                /EHsc
+        )
+    endif()
+
+    add_test(
+            NAME static_file_service_tests
+            COMMAND static_file_service_tests
+    )
+
 endif()
 
 # 将静态资源复制到可执行文件旁，后续阶段可直接使用运行目录定位资源。
